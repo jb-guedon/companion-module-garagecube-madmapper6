@@ -36,6 +36,12 @@ export function variableId(name: string): string {
 		.toLowerCase()
 }
 
+/** A bank in variable and preset ids: "Bank-3" keeps the id "3" it had when banks were numbers */
+export function bankKey(bank: string): string {
+	const numbered = /^Bank-(\d+)$/.exec(bank)
+	return numbered ? numbered[1] : variableId(bank) || 'unnamed'
+}
+
 /** Unique variable ids for a list of names */
 function ids(prefix: string, names: string[]): [string, string][] {
 	const used = new Set<string>()
@@ -68,10 +74,8 @@ export function commonVariableDefinitions(self: MadMapperHost): CompanionVariabl
 	defs.media_count = { name: 'Number of media in the project' }
 	defs.active_bank = { name: 'Active bank' }
 	for (const bank of s.banks) {
-		defs[`bank_${bank}_last_cue`] = {
-			name: DIALECT.reportsCueState
-				? `Bank ${bank}: last cue started`
-				: `Bank ${bank}: last cue started from Companion`,
+		defs[`bank_${bankKey(bank)}_last_cue`] = {
+			name: DIALECT.reportsCueState ? `${bank}: last cue started` : `${bank}: last cue started from Companion`,
 		}
 	}
 	for (const [id, name] of ids('module', s.modules)) defs[`${id}_active`] = { name: `Module ${name}: active` }
@@ -114,7 +118,7 @@ export function commonVariableValues(self: MadMapperHost): VariablesSchema {
 	values.media_count = s.media.length
 	const activeBank = self.getValue(DIALECT.activeBankPath)
 	values.active_bank = typeof activeBank === 'string' ? activeBank : ''
-	for (const bank of s.banks) values[`bank_${bank}_last_cue`] = self.lastCueOf(bank)
+	for (const bank of s.banks) values[`bank_${bankKey(bank)}_last_cue`] = self.lastCueOf(bank)
 
 	for (const [id, name] of ids('module', s.modules)) values[`${id}_active`] = self.getBool(`${modulePath(name)}/active`)
 	for (const [id, name] of ids('surface', s.surfaces)) {

@@ -16,6 +16,7 @@ import {
 	PARAM_MODES,
 	SET_INC_DEC,
 	VIDEO_OUTPUT_PROPS,
+	bankName,
 	byName,
 	cleanName,
 	cleanPath,
@@ -34,14 +35,14 @@ import {
 type OnOffToggle = 'on' | 'off' | 'toggle'
 type SetIncDec = 'set' | 'inc' | 'dec'
 type CueOptions = {
-	bank: number
+	bank: string
 	method: 'cell' | 'name'
 	column: string
 	row: number
 	name: string
 }
 type SceneOptions = {
-	bank: number
+	bank: string
 	method: 'cell' | 'name'
 	column: string
 	name: string
@@ -112,17 +113,17 @@ export type CommonActionsSchema = {
 	}
 	output_snapshot: { options: { kind: string; index: number } }
 	// cues
-	bank_select: { options: { bank: number } }
+	bank_select: { options: { bank: string } }
 	cue_play: { options: CueOptions }
 	scene_play: { options: SceneOptions }
 	column_start: {
 		options: {
-			bank: number
+			bank: string
 			method: 'number' | 'next' | 'previous'
 			column: number
 		}
 	}
-	cue_navigate: { options: { bank: number; command: string } }
+	cue_navigate: { options: { bank: string; command: string } }
 	// application
 	app_fullscreen: { options: { state: OnOffToggle } }
 	preview_text: { options: { text: string } }
@@ -155,7 +156,7 @@ export function fixtureChoices(self: MadMapperHost): DropdownChoice<string>[] {
 }
 
 /** Cue or scene names of every bank, for dropdowns */
-export const allNames = (byBank: Record<number, { name: string }[]>): string[] =>
+export const allNames = (byBank: Record<string, { name: string }[]>): string[] =>
 	[...new Set(Object.values(byBank).flatMap((list) => list.map((c) => c.name)))].sort(byName)
 
 /** Apply set / inc / dec to the known current value */
@@ -228,8 +229,8 @@ export function commonOptions(self: MadMapperHost) {
 			id: 'bank',
 			type: 'dropdown',
 			label: 'Bank',
-			default: 1,
-			choices: s.banks.map((b) => ({ id: b, label: `Bank-${b}` })),
+			default: s.banks[0] ?? 'Bank-1',
+			choices: nameChoices(s.banks),
 			allowCustom: true,
 		},
 		surface: {
@@ -1053,9 +1054,9 @@ export function commonActions(self: MadMapperHost): CompanionActionDefinitions<C
 			name: 'Cues: select bank',
 			options: [o.bank],
 			callback: (action) => {
-				const bank = toInt(action.options.bank, 1, 1)
+				const bank = bankName(action.options.bank)
 				self.sendTrigger(`${DIALECT.bankPath(bank)}/select`)
-				self.setLocal(DIALECT.activeBankPath, `Bank-${bank}`)
+				self.setLocal(DIALECT.activeBankPath, bank)
 			},
 		},
 
@@ -1111,8 +1112,8 @@ export function commonActions(self: MadMapperHost): CompanionActionDefinitions<C
 				},
 			],
 			callback: (action) => {
-				const bank = toInt(action.options.bank, 1, 1)
-				const base = `${DIALECT.bankPath(bank)}/columns`
+				const bank = bankName(action.options.bank)
+				const base = DIALECT.columnsPath(bank)
 				switch (action.options.method) {
 					case 'next':
 						self.sendTrigger(`${base}/start_next`)
@@ -1146,7 +1147,7 @@ export function commonActions(self: MadMapperHost): CompanionActionDefinitions<C
 				const command = DIALECT.navigation.some((c) => c.id === action.options.command)
 					? toText(action.options.command)
 					: (DIALECT.navigation[0]?.id ?? '')
-				if (command) self.sendTrigger(DIALECT.navigationPath(action.options.bank, command))
+				if (command) self.sendTrigger(DIALECT.navigationPath(bankName(action.options.bank), command))
 			},
 		},
 

@@ -10,6 +10,8 @@ import { GetConfigFields, normalizeConfig, resolveTargets, type ModuleConfig } f
 import type { MadMapperHost } from './common/host.js'
 import { boolArg, decodeOsc, argsToValue, isTruthy } from './common/osc.js'
 import {
+	OscQueryMissing,
+	bankNames,
 	collectRanges,
 	fetchOscQuery,
 	flattenValues,
@@ -18,6 +20,7 @@ import {
 	type OscQueryNode,
 	type ParamInfo,
 } from './common/oscquery.js'
+import { DIALECT, LAYOUTS, bankPath, conductorPath, cueLayout, useLayout } from './dialect.js'
 import { livePathsForMovies } from './common/movies.js'
 import { cueLabel, type CueTarget } from './common/util.js'
 import { UpdateVariableDefinitions, UpdateVariableValues, type VariablesSchema } from './variables.js'
@@ -25,7 +28,14 @@ import { UpgradeScripts } from './upgrades.js'
 import { UpdateActions, type ActionsSchema } from './actions.js'
 import { UpdateFeedbacks, type FeedbacksSchema } from './feedbacks.js'
 import { UpdatePresets } from './presets.js'
-import { EMPTY_STRUCTURE, extractStructure, parseSetup, type CueState, type ProjectStructure } from './structure.js'
+import {
+	EMPTY_STRUCTURE,
+	extractStructure,
+	parseSetup,
+	structurePathsForBank,
+	type CueState,
+	type ProjectStructure,
+} from './structure.js'
 
 export type ModuleSchema = {
 	config: ModuleConfig
@@ -42,22 +52,10 @@ export { UpgradeScripts }
  * Every poll reads the small branches that hold live state; every STRUCTURE_POLL_EVERY polls the branches
  * that list media, modules, surfaces, fixtures and parameters are read too.
  */
-const LIVE_PATHS = [
-	'/master',
-	'/outputs',
-	'/surfaces',
-	'/modules',
-	'/application/view',
-	'/timelines/active_bank',
-	'/media/select_by_name',
-]
+const LIVE_PATHS = ['/master', '/outputs', '/surfaces', '/modules', '/application/view', '/media/select_by_name']
 const STRUCTURE_PATHS = ['/media', '/fixtures', '/application']
 /** Branches without which the lists would lose items (a project without fixtures may not publish /fixtures) */
 const REQUIRED_FOR_STRUCTURE = ['/media', '/surfaces', '/modules', '/master']
-const livePathsForBank = (bank: number): string[] => [
-	`/timelines/Bank-${bank}/setup`,
-	`/timelines/Bank-${bank}/conductor`,
-]
 const STRUCTURE_POLL_EVERY = 10
 
 export default class ModuleInstance extends InstanceBase<ModuleSchema> implements MadMapperHost {
@@ -72,8 +70,8 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> implement
 	readonly ranges = new Map<string, [number, number]>()
 	/** Writable parameters by path (types and ranges), for "Any parameter" */
 	paramIndex = new Map<string, ParamInfo>()
-	/** Live cue grid of each bank, from /timelines/Bank-N/setup */
-	cueStates: Record<number, CueState[]> = {}
+	/** Live cue grid of each bank, from <bank>/setup */
+	cueStates: Record<string, CueState[]> = {}
 
 	private pollTimer: NodeJS.Timeout | undefined
 	private pollCount = 0
@@ -163,51 +161,80 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> implement
 		this.polling = true
 		const withStructure = this.pollCount % STRUCTURE_POLL_EVERY === 0 || !this.oscQueryConnected
 		this.pollCount++
+		let pollAgainNow = false
 		try {
-			const { host, queryPort } = resolveTargets(this.config)
-			const timeout = Math.max(1500, Math.min(5000, this.config.pollInterval * 4))
 			const paths = [
 				...LIVE_PATHS,
-				...this.structure.banks.flatMap(livePathsForBank),
+				DIALECT.activeBankPath,
+				...this.structure.banks.map((bank) => `${bankPath(bank)}/setup`),
+				...this.structure.conductorBanks.map(conductorPath),
 				...livePathsForMovies(this.structure.movies),
 			]
-			if (withStructure) paths.push(...STRUCTURE_PATHS)
+			// which cue root answers tells the layout (6.1 or 6.2)
+			if (withStructure) paths.push(...STRUCTURE_PATHS, ...LAYOUTS.map((layout) => `${layout.cueRoot}/active_bank`))
+			const read = await this.read(paths)
+			const first = [...read.values()][0]
+			if ([...read.values()].every((r) => r.status === 'rejected')) {
+				throw first?.status === 'rejected' ? first.reason : new Error('OSC Query unreachable')
+			}
 
-			const results = await Promise.allSettled(paths.map(async (path) => fetchOscQuery(host, queryPort, path, timeout)))
-			const fulfilled = results.filter((r) => r.status === 'fulfilled').length
-			if (fulfilled === 0) {
-				const first = results[0]
-				throw first.status === 'rejected' ? first.reason : new Error('OSC Query unreachable')
+			let bankBranches: string[] = []
+			if (withStructure) {
+				const answering = LAYOUTS.find((layout) => read.get(`${layout.cueRoot}/active_bank`)?.status === 'fulfilled')
+				if (answering && answering !== cueLayout()) {
+					useLayout(answering)
+					this.log('info', `Cue banks under ${answering.cueRoot} (MadMapper ${answering.id} layout)`)
+					this.structure = { ...this.structure, banks: [], conductorBanks: [] }
+					this.cueStates = {}
+					this.pollCount = 0
+					pollAgainNow = true
+					return
+				}
+				// the banks just listed, not the ones known so far, so that a new bank is classified on this read
+				const listed = read.get(DIALECT.activeBankPath)
+				const bankTree: OscQueryNode = { CONTENTS: {} }
+				if (listed?.status === 'fulfilled') graft(bankTree, DIALECT.activeBankPath, listed.value)
+				const banks = bankNames(bankTree, DIALECT)
+				bankBranches = (banks.length ? banks : EMPTY_STRUCTURE.banks).flatMap(structurePathsForBank)
+				for (const [path, result] of await this.read(bankBranches)) read.set(path, result)
 			}
 
 			const values = new Map<string, JsonValue>()
 			const tree: OscQueryNode = { CONTENTS: {} }
-			results.forEach((result, i) => {
-				if (result.status !== 'fulfilled') return
-				flattenValues(result.value, paths[i], values)
-				collectRanges(result.value, paths[i], this.ranges)
-				graft(tree, paths[i], result.value)
-			})
+			for (const [path, result] of read) {
+				if (result.status !== 'fulfilled') continue
+				flattenValues(result.value, path, values)
+				collectRanges(result.value, path, this.ranges)
+				graft(tree, path, result.value)
+			}
 
 			// live cue grid
 			for (const bank of this.structure.banks) {
-				const setup = values.get(`/timelines/Bank-${bank}/setup`)
+				const setup = values.get(`${bankPath(bank)}/setup`)
 				if (setup !== undefined) this.cueStates[bank] = parseSetup(setup)
 			}
 
-			// a failed branch would make media or surfaces vanish from the lists: wait for a complete read
-			const structureComplete = paths.every(
-				(path, i) => results[i].status === 'fulfilled' || !REQUIRED_FOR_STRUCTURE.includes(path),
-			)
+			// a failed branch would make media, surfaces or banks vanish from the lists: wait for a complete read.
+			// A bank branch MadMapper says does not exist (a 6.2 cue bank has no conductor) is an answer, not a failure.
+			const answered = (path: string): boolean => {
+				const result = read.get(path)
+				return (
+					result?.status === 'fulfilled' || (result?.status === 'rejected' && result.reason instanceof OscQueryMissing)
+				)
+			}
+			const structureComplete =
+				REQUIRED_FOR_STRUCTURE.every((path) => read.get(path)?.status === 'fulfilled') && bankBranches.every(answered)
 			if (withStructure && structureComplete) {
 				const structure = extractStructure(tree)
 				if (!sameStructure(structure, this.structure)) {
-					const banksChanged = structure.banks.join() !== this.structure.banks.join()
+					const banksChanged =
+						structure.banks.join() !== this.structure.banks.join() ||
+						structure.conductorBanks.join() !== this.structure.conductorBanks.join()
 					this.structure = structure
 					this.paramIndex = new Map(structure.params.map((p) => [p.path, p]))
 					this.log(
 						'debug',
-						`Project: ${structure.media.length} media, ${structure.surfaces.length} surfaces, ${structure.fixtures.length} fixtures, banks ${structure.banks.join(', ')}`,
+						`Project: ${structure.media.length} media, ${structure.surfaces.length} surfaces, ${structure.fixtures.length} fixtures, banks ${structure.banks.join(', ')}, conductors ${structure.conductorBanks.join(', ')}`,
 					)
 					this.updateDefinitions()
 					// new banks: read their live branches right away
@@ -225,19 +252,37 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> implement
 			this.polling = false
 			if (!this.destroyed && this.config.oscQueryEnabled) {
 				// back off a little while MadMapper is not reachable
-				const delay = this.oscQueryConnected ? this.config.pollInterval : Math.max(this.config.pollInterval, 3000)
+				const delay = pollAgainNow
+					? 0
+					: this.oscQueryConnected
+						? this.config.pollInterval
+						: Math.max(this.config.pollInterval, 3000)
 				this.pollTimer = setTimeout(() => void this.poll(), delay)
 			}
 		}
+	}
+
+	/** Read several branches at once; each answer, or why it failed, by path */
+	private async read(paths: string[]): Promise<Map<string, PromiseSettledResult<OscQueryNode>>> {
+		const { host, queryPort } = resolveTargets(this.config)
+		const timeout = Math.max(1500, Math.min(5000, this.config.pollInterval * 4))
+		const unique = [...new Set(paths)]
+		const results = await Promise.allSettled(unique.map(async (path) => fetchOscQuery(host, queryPort, path, timeout)))
+		return new Map(unique.map((path, i) => [path, results[i]]))
 	}
 
 	/** True when the cues listed in the live setup differ from the ones the presets were built from */
 	private cueListChanged(): boolean {
 		const key = (c: { column?: number; row?: number; name: string; color?: number }): string =>
 			`${c.column}/${c.row}/${c.name}/${c.color}`
+		// scenes listed from by_name (setup empty) have no grid position and nothing in setup to compare with
+		const inGrid = (c: { column?: number }): boolean => c.column !== undefined
 		for (const bank of this.structure.banks) {
 			const live = (this.cueStates[bank] ?? []).map(key).sort()
-			const known = [...(this.structure.cues[bank] ?? []), ...(this.structure.scenes[bank] ?? [])].map(key).sort()
+			const known = [...(this.structure.cues[bank] ?? []), ...(this.structure.scenes[bank] ?? [])]
+				.filter(inGrid)
+				.map(key)
+				.sort()
 			if (live.join('|') !== known.join('|')) return true
 		}
 		return false
@@ -269,14 +314,14 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> implement
 	}
 
 	// ---------------------------------------------------------------------------
-	// Cue state: MadMapper 6 reports it in /timelines/Bank-N/setup
+	// Cue state: MadMapper 6 reports it in <bank>/setup
 
-	cueStatesOf(bank: number): CueState[] {
+	cueStatesOf(bank: string): CueState[] {
 		return this.cueStates[bank] ?? []
 	}
 
 	/** Column of the "current column": the one of the cue started last */
-	private currentColumn(bank: number): number {
+	private currentColumn(bank: string): number {
 		const cues = this.cueStatesOf(bank)
 		return cues.find((c) => c.isLastStarted)?.column ?? cues.find((c) => c.isPlaying)?.column ?? 0
 	}
@@ -288,16 +333,16 @@ export default class ModuleInstance extends InstanceBase<ModuleSchema> implement
 		return cues.some((c) => c.column === column && c.row === t.row && c.isPlaying)
 	}
 
-	columnIsPlaying(bank: number, column: number): boolean {
+	columnIsPlaying(bank: string, column: number): boolean {
 		return this.cueStatesOf(bank).some((c) => c.column === column && c.isPlaying)
 	}
 
-	lastCueOf(bank: number): string {
+	lastCueOf(bank: string): string {
 		return this.cueStatesOf(bank).find((c) => c.isLastStarted)?.name ?? ''
 	}
 
-	noteCueStarted(target: CueTarget | { bank: number; column: number }): void {
-		// the next poll of /timelines/Bank-N/setup tells what really plays
+	noteCueStarted(target: CueTarget | { bank: string; column: number }): void {
+		// the next poll of <bank>/setup tells what really plays
 		this.log('debug', `Started ${'scene' in target ? cueLabel(target) : `column ${target.column}`}`)
 	}
 

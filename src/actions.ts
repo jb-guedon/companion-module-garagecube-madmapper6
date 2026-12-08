@@ -16,6 +16,7 @@ import {
 	LASER_OUTPUT_PROPS,
 	ON_OFF_TOGGLE,
 	SET_INC_DEC,
+	bankName,
 	cleanName,
 	oscKey,
 	outputPath,
@@ -29,6 +30,7 @@ import {
 	EDITOR_COMMANDS,
 	cellPath,
 	conductorPath,
+	editorPath,
 } from './dialect.js'
 
 type OnOffToggle = 'on' | 'off' | 'toggle'
@@ -40,20 +42,34 @@ type MadMapper6ActionsSchema = {
 	output_buffer_enable: {
 		options: { kind: 'Video-Buffer' | 'Laser-Buffer' | 'DMX-Output'; index: number; state: OnOffToggle }
 	}
-	conductor_transport: { options: { bank: number; command: string } }
-	conductor_loop: { options: { bank: number; state: OnOffToggle } }
-	conductor_set: { options: { bank: number; param: string; mode: SetIncDec; value: number } }
-	conductor_marker: { options: { bank: number; method: 'go_to_marker_by_name' | 'go' | 'go_and_play'; marker: string } }
+	conductor_transport: { options: { bank: string; command: string } }
+	conductor_loop: { options: { bank: string; state: OnOffToggle } }
+	conductor_set: { options: { bank: string; param: string; mode: SetIncDec; value: number } }
+	conductor_marker: { options: { bank: string; method: 'go_to_marker_by_name' | 'go' | 'go_and_play'; marker: string } }
 	cell_set: {
-		options: { bank: number; column: string; kind: 'cue' | 'scene'; row: number; param: string; value: number }
+		options: { bank: string; column: string; kind: 'cue' | 'scene'; row: number; param: string; value: number }
 	}
 	editor_transport: { options: { command: string } }
 }
 
 export type ActionsSchema = CommonActionsSchema & MadMapper6ActionsSchema
 
+/** The bank option of the conductor actions and feedbacks: the banks that have a conductor */
+// eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types -- the literal option type is what the schemas check
+export function conductorBankOption(self: ModuleInstance) {
+	const banks = self.structure.conductorBanks
+	return {
+		id: 'bank',
+		type: 'dropdown',
+		label: 'Conductor bank',
+		default: banks[0] ?? 'Bank-1',
+		choices: nameChoices(banks),
+		allowCustom: true,
+	} as const
+}
+
 export function UpdateActions(self: ModuleInstance): void {
-	const o = commonOptions(self)
+	const o = { ...commonOptions(self), conductorBank: conductorBankOption(self) }
 	const { markers } = self.structure
 	const state = {
 		id: 'state',
@@ -108,32 +124,32 @@ export function UpdateActions(self: ModuleInstance): void {
 		conductor_transport: {
 			name: 'Conductor: transport',
 			options: [
-				o.bank,
+				o.conductorBank,
 				{ id: 'command', type: 'dropdown', label: 'Command', default: 'toggle', choices: choices(CONDUCTOR_COMMANDS) },
 			],
 			callback: (action) => {
-				transport(self, conductorPath(action.options.bank), toText(action.options.command) || 'toggle')
+				transport(self, conductorPath(bankName(action.options.bank)), toText(action.options.command) || 'toggle')
 			},
 		},
 
 		conductor_loop: {
 			name: 'Conductor: loop',
-			options: [o.bank, state],
+			options: [o.conductorBank, state],
 			callback: (action) => {
-				self.sendSwitch(`${conductorPath(action.options.bank)}/loop_enabled`, action.options.state)
+				self.sendSwitch(`${conductorPath(bankName(action.options.bank))}/loop_enabled`, action.options.state)
 			},
 		},
 
 		conductor_set: {
 			name: 'Conductor: position / speed / loop points',
 			options: [
-				o.bank,
+				o.conductorBank,
 				{ id: 'param', type: 'dropdown', label: 'Parameter', default: 'position', choices: choices(CONDUCTOR_PARAMS) },
 				{ id: 'mode', type: 'dropdown', label: 'Mode', default: 'set', choices: choices(SET_INC_DEC) },
 				{ id: 'value', type: 'number', label: 'Value', default: 0, min: -100000, max: 100000, step: 0.01 },
 			],
 			callback: (action) => {
-				const path = `${conductorPath(action.options.bank)}/${toText(action.options.param) || 'position'}`
+				const path = `${conductorPath(bankName(action.options.bank))}/${toText(action.options.param) || 'position'}`
 				const fallback = action.options.param === 'speed' ? 1 : 0
 				self.sendFloat(path, computeValue(self, path, action.options.mode, toFloat(action.options.value), fallback))
 			},
@@ -142,7 +158,7 @@ export function UpdateActions(self: ModuleInstance): void {
 		conductor_marker: {
 			name: 'Conductor: go to marker',
 			options: [
-				o.bank,
+				o.conductorBank,
 				{
 					id: 'method',
 					type: 'dropdown',
@@ -166,7 +182,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			callback: (action) => {
 				const marker = cleanName(action.options.marker)
 				if (!marker) return
-				const base = `${conductorPath(action.options.bank)}/markers`
+				const base = `${conductorPath(bankName(action.options.bank))}/markers`
 				if (action.options.method === 'go' || action.options.method === 'go_and_play') {
 					self.sendTrigger(`${base}/${oscKey(marker)}/${action.options.method}`)
 				} else {
@@ -212,7 +228,7 @@ export function UpdateActions(self: ModuleInstance): void {
 			],
 			callback: (action) => {
 				const o2 = action.options
-				const base = cellPath(o2.bank, o2.column, o2.kind === 'scene', o2.row)
+				const base = cellPath(bankName(o2.bank), o2.column, o2.kind === 'scene', o2.row)
 				self.sendFloat(`${base}/${toText(o2.param) || 'fade_time'}`, toFloat(o2.value))
 			},
 		},
@@ -223,7 +239,7 @@ export function UpdateActions(self: ModuleInstance): void {
 				{ id: 'command', type: 'dropdown', label: 'Command', default: 'play', choices: choices(EDITOR_COMMANDS) },
 			],
 			callback: (action) => {
-				const base = '/timelines/editor'
+				const base = editorPath()
 				const command = toText(action.options.command) || 'play'
 				switch (command) {
 					case 'play':

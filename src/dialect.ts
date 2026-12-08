@@ -1,7 +1,7 @@
 /**
  * MadMapper 6 OSC address space.
  * Sources: https://docs.madmapper.com/madmapper/6/11.-live-performance-and-control/osc-commands-and-channels-list
- * and a real MadMapper 6 OSC Query tree.
+ * and real MadMapper 6.1 and 6.2 OSC Query trees.
  *
  *   /master/…                              levels, freezes, colours, Global_BPM — same as MadMapper 5
  *   /media/<media>/select|assign|…         media (singular: /media)
@@ -9,19 +9,91 @@
  *   /surfaces/<surface>/…                  visible, opacity, blend_mode, color, FX — same as MadMapper 5
  *   /fixtures/<group>/…/<fixture>/…        DMX fixtures and groups — same as MadMapper 5
  *   /outputs/Video-Output-N, Laser-Output-N, Video-Buffer-N, Laser-Buffer-N, DMX-Output-N
- *   /timelines/active_bank, /timelines/Bank-N/…   conductor, cue grid (by_cell, by_name, columns), setup
- *   /timelines/editor/…                    timeline editor transport
+ *   cue banks, by name, in one of two layouts (see CueLayout):
+ *     6.1  /timelines/active_bank, /timelines/<bank>/…   conductor, cue grid (by_cell/col_N), columns, setup
+ *     6.2  /show/active_bank, /show/<bank>/…             cue grid (by_cell/task_N), tasks, setup;
+ *                                                       the conductor is a bank of its own (<bank>/conductor)
+ *   <cue root>/editor/…                    timeline editor transport
  */
 import type { Dialect } from './common/dialect.js'
-import { columnSegment, oscKey, toInt, type Choice } from './common/util.js'
+import { columnSegment, oscKey, toInt, type Choice, type CueTarget } from './common/util.js'
 
-export const bankPath = (bank: unknown): string => `/timelines/Bank-${toInt(bank, 1, 1)}`
-export const conductorPath = (bank: unknown): string => `${bankPath(bank)}/conductor`
+/** How the cue banks are laid out: MadMapper 6.2 moved them from /timelines to /show and renamed the grid */
+export interface CueLayout {
+	id: '6.1' | '6.2'
+	/** "/timelines" or "/show" */
+	cueRoot: string
+	/** Prefix of a grid column: "col" (col_N) or "task" (task_N) */
+	columnPrefix: string
+	/** A cue row and the scene row of a column */
+	cueRow(row: number): string
+	sceneRow: string
+	/** Below a bank: "columns" or "tasks" */
+	columns: string
+	/** MadMapper's name of each navigation command; the ids stay those of 6.1 so buttons work on both */
+	navigation: Record<string, { command: string; label: string }>
+	/** True when every bank has its own conductor (6.1); in 6.2 conductors are banks of their own */
+	conductorInBank: boolean
+}
+
+const NAVIGATION_IDS = [
+	'start_cell_on_next_row',
+	'start_cell_on_previous_row',
+	'start_cell_on_next_column',
+	'start_cell_on_previous_column',
+] as const
+
+export const LAYOUT_6_1: CueLayout = {
+	id: '6.1',
+	cueRoot: '/timelines',
+	columnPrefix: 'col',
+	cueRow: (row) => `cue_row_${row}`,
+	sceneRow: 'scene_row_1',
+	columns: 'columns',
+	navigation: {
+		start_cell_on_next_row: { command: 'start_cell_on_next_row', label: 'Start next row' },
+		start_cell_on_previous_row: { command: 'start_cell_on_previous_row', label: 'Start previous row' },
+		start_cell_on_next_column: { command: 'start_cell_on_next_column', label: 'Start next column' },
+		start_cell_on_previous_column: { command: 'start_cell_on_previous_column', label: 'Start previous column' },
+	},
+	conductorInBank: true,
+}
+
+export const LAYOUT_6_2: CueLayout = {
+	id: '6.2',
+	cueRoot: '/show',
+	columnPrefix: 'task',
+	cueRow: (row) => `cues_${row}`,
+	sceneRow: 'scenes_1',
+	columns: 'tasks',
+	navigation: {
+		start_cell_on_next_row: { command: 'start_cell_on_next_line', label: 'Start next line' },
+		start_cell_on_previous_row: { command: 'start_cell_on_previous_line', label: 'Start previous line' },
+		start_cell_on_next_column: { command: 'start_cell_on_next_task', label: 'Start next task' },
+		start_cell_on_previous_column: { command: 'start_cell_on_previous_task', label: 'Start previous task' },
+	},
+	conductorInBank: false,
+}
+
+export const LAYOUTS: CueLayout[] = [LAYOUT_6_2, LAYOUT_6_1]
+
+let layout: CueLayout = LAYOUT_6_1
+
+/** The layout of the open project, found by main.ts from which cue root answers */
+export const cueLayout = (): CueLayout => layout
+
+export function useLayout(next: CueLayout): void {
+	layout = next
+}
+
+export const bankPath = (bank: string): string => `${layout.cueRoot}/${oscKey(bank)}`
+export const conductorPath = (bank: string): string => `${bankPath(bank)}/conductor`
+export const editorPath = (): string => `${layout.cueRoot}/editor`
 
 /** Address of a cell of the grid (its commands and parameters are below it) */
-export function cellPath(bank: unknown, column: unknown, scene: boolean, row: unknown): string {
-	const rowSegment = scene ? 'scene_row_1' : `cue_row_${toInt(row, 1, 1, 32)}`
-	return `${bankPath(bank)}/by_cell/${columnSegment(column)}/${rowSegment}`
+export function cellPath(bank: string, column: unknown, scene: boolean, row: unknown): string {
+	const rowSegment = scene ? layout.sceneRow : layout.cueRow(toInt(row, 1, 1, 32))
+	return `${bankPath(bank)}/by_cell/${columnSegment(column, layout.columnPrefix)}/${rowSegment}`
 }
 
 export const CONDUCTOR_COMMANDS: Choice[] = [
@@ -68,8 +140,11 @@ export const DIALECT: Dialect = {
 	statusText: 'MAD\\nMAPPER 6',
 	mediaRoot: '/media',
 	appMediaRoot: '/application/media',
-	activeBankPath: '/timelines/active_bank',
+	get activeBankPath() {
+		return `${layout.cueRoot}/active_bank`
+	},
 	bankPath,
+	columnsPath: (bank) => `${bankPath(bank)}/${layout.columns}`,
 	mediaTypes: [
 		{ id: 'movie', label: 'Movie' },
 		{ id: 'image', label: 'Image' },
@@ -99,16 +174,16 @@ export const DIALECT: Dialect = {
 	],
 	maxCueRow: 32,
 	sceneInCurrentColumn: true,
-	cuePath: (t) =>
+	cuePath: (t: CueTarget) =>
 		t.method === 'name'
 			? `${bankPath(t.bank)}/by_name/${oscKey(t.name)}/play`
 			: `${cellPath(t.bank, t.column, t.scene, t.row)}/play`,
-	navigation: [
-		{ id: 'start_cell_on_next_row', label: 'Start next row' },
-		{ id: 'start_cell_on_previous_row', label: 'Start previous row' },
-		{ id: 'start_cell_on_next_column', label: 'Start next column' },
-		{ id: 'start_cell_on_previous_column', label: 'Start previous column' },
-	],
-	navigationPath: (bank, command) => `${bankPath(bank)}/by_cell/${command}`,
+	get navigation() {
+		return NAVIGATION_IDS.map((id) => ({ id, label: layout.navigation[id].label }))
+	},
+	navigationPath: (bank, command) => {
+		const name = layout.navigation[command]?.command ?? command
+		return `${bankPath(bank)}/by_cell/${name}`
+	},
 	reportsCueState: true,
 }

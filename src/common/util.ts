@@ -165,16 +165,21 @@ export const modulePath = (name: unknown): string => `/modules/${cleanName(name)
 export const outputPath = (kind: unknown, index: unknown): string =>
 	`/outputs/${toText(kind) || 'Video-Output'}-${toInt(index, 1, 1)}`
 
-/** "current" or a column number, as used in by_cell addresses */
-export function columnSegment(column: unknown): string {
+/** "current" or a column number, as used in by_cell addresses ("col" in MadMapper 5 and 6.1, "task" in 6.2) */
+export function columnSegment(column: unknown, prefix = 'col'): string {
 	const c = toText(column).trim()
-	if (c === '' || c.toLowerCase() === 'current') return 'col_current'
-	return `col_${toInt(c, 1, 1)}`
+	if (c === '' || c.toLowerCase() === 'current') return `${prefix}_current`
+	return `${prefix}_${toInt(c, 1, 1)}`
 }
 
+/** Bank name as MadMapper lists it; a bare number (buttons made before banks had names) is "Bank-N" */
+export function bankName(bank: unknown): string {
+	const name = cleanName(bank)
+	return /^\d+$/.test(name) ? `Bank-${parseInt(name, 10)}` : name || 'Bank-1'
+}
 /** A cue or scene of the grid, as chosen in an action or a feedback */
 export interface CueTarget {
-	bank: number
+	bank: string
 	scene: boolean
 	method: 'cell' | 'name'
 	/** "current" or a column number */
@@ -187,7 +192,7 @@ export function cueTarget(options: Record<string, unknown>, scene: boolean): Cue
 	const column =
 		toText(options.column).trim().toLowerCase() === 'current' ? 'current' : String(toInt(options.column, 1, 1))
 	return {
-		bank: toInt(options.bank, 1, 1),
+		bank: bankName(options.bank),
 		scene,
 		method: options.method === 'name' ? 'name' : 'cell',
 		column,

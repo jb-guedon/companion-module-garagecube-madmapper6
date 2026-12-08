@@ -123,4 +123,27 @@ export const UpgradeScripts: CompanionStaticUpgradeScript<ModuleConfig>[] = [
 
 		return { updatedConfig: null, updatedActions, updatedFeedbacks }
 	},
+
+	/*
+	 * 1.1.0 — banks are named as in MadMapper ("Bank-3", "lines"…), since MadMapper 6.2 projects use other names
+	 * - a bank stored as a number becomes "Bank-N"; expressions are left alone (a number they return still works)
+	 */
+	function (
+		_context: CompanionUpgradeContext<ModuleConfig>,
+		props: CompanionStaticUpgradeProps<ModuleConfig, undefined>,
+	): CompanionStaticUpgradeResult<ModuleConfig, undefined> {
+		const renamed = (options: CompanionMigrationOptionValues): boolean => {
+			const bank = options.bank
+			if (!bank || bank.isExpression) return false
+			const name = toText(bank.value).trim()
+			if (!/^\d+$/.test(name)) return false
+			options.bank = val(`Bank-${parseInt(name, 10)}`)
+			return true
+		}
+		return {
+			updatedConfig: null,
+			updatedActions: props.actions.filter((action) => renamed(action.options)),
+			updatedFeedbacks: props.feedbacks.filter((feedback) => renamed(feedback.options)),
+		}
+	},
 ]

@@ -57,11 +57,12 @@ export interface CommonStructure {
 	surfaces: string[]
 	fixtures: FixtureInfo[]
 	videoOutputs: number
-	banks: number[]
+	/** Bank names, as MadMapper lists them in the active bank's choices */
+	banks: string[]
 	/** bank -> cues */
-	cues: Record<number, CueInfo[]>
+	cues: Record<string, CueInfo[]>
 	/** bank -> scenes */
-	scenes: Record<number, CueInfo[]>
+	scenes: Record<string, CueInfo[]>
 	/** size of the cue grid used for the presets */
 	columns: number
 	rows: number
@@ -77,7 +78,7 @@ export const EMPTY_COMMON: CommonStructure = {
 	surfaces: [],
 	fixtures: [],
 	videoOutputs: 1,
-	banks: [1],
+	banks: ['Bank-1'],
 	cues: {},
 	scenes: {},
 	columns: 8,
@@ -88,6 +89,13 @@ export const EMPTY_COMMON: CommonStructure = {
 /** Maximum number of parameters offered in the "Any parameter" dropdown */
 export const MAX_PARAMS = 5000
 
+/** MadMapper answered that the address does not exist (a branch the project or this version has not got) */
+export class OscQueryMissing extends Error {
+	constructor(readonly path: string) {
+		super(`HTTP 404 for ${path}`)
+	}
+}
+
 export async function fetchOscQuery(
 	host: string,
 	port: number,
@@ -96,6 +104,7 @@ export async function fetchOscQuery(
 ): Promise<OscQueryNode> {
 	const url = `http://${host}:${port}${encodePath(path)}`
 	const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) })
+	if (response.status === 404) throw new OscQueryMissing(path)
 	if (!response.ok) throw new Error(`HTTP ${response.status} for ${path}`)
 	const json: unknown = await response.json()
 	if (!json || typeof json !== 'object') throw new Error(`Invalid OSC Query reply for ${path}`)
@@ -205,20 +214,15 @@ function collectFixtures(node: OscQueryNode | undefined, relPath: string, labels
 	}
 }
 
-/** Bank numbers: from the choices of the active bank parameter, else from the Bank-N nodes */
-export function bankNumbers(root: OscQueryNode, dialect: Dialect): number[] {
+/** Bank names: the choices of the active bank parameter, in MadMapper's order, else the Bank-N nodes */
+export function bankNames(root: OscQueryNode, dialect: Dialect): string[] {
 	const active = findNode(root, dialect.activeBankPath)
 	const vals = Array.isArray(active?.RANGE) ? active?.RANGE?.[0]?.VALS : undefined
+	if (Array.isArray(vals)) return [...new Set(vals.map(String).filter(Boolean))]
 	const parent = dialect.activeBankPath.replace(/\/[^/]+$/, '') || '/'
-	const names = Array.isArray(vals) ? vals.map(String) : childNames(root, parent)
-	return [
-		...new Set(
-			names
-				.map((name) => /^Bank-(\d+)$/.exec(name))
-				.filter((m): m is RegExpExecArray => m !== null)
-				.map((m) => parseInt(m[1], 10)),
-		),
-	].sort((a, b) => a - b)
+	return childNames(root, parent)
+		.filter((name) => /^Bank-\d+$/.test(name))
+		.sort(byName)
 }
 
 /** Writable parameters of a (partial) tree, for "Any parameter" */
@@ -276,7 +280,7 @@ export function extractCommon(
 			.map((m) => parseInt(m[1], 10)),
 	)
 
-	const found = bankNumbers(root, dialect)
+	const found = bankNames(root, dialect)
 	return {
 		media,
 		movies,
@@ -286,7 +290,7 @@ export function extractCommon(
 		surfaces,
 		fixtures,
 		videoOutputs,
-		banks: found.length ? found : [1],
+		banks: found.length ? found : ['Bank-1'],
 	}
 }
 

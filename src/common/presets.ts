@@ -4,6 +4,7 @@ import type { ModuleSchema } from '../main.js'
 import type { MadMapperHost } from './host.js'
 import { MAX_MOVIES } from './movies.js'
 import type { CueInfo } from './oscquery.js'
+import { bankKey } from './variables.js'
 
 export const WHITE = combineRgb(255, 255, 255)
 export const BLACK = combineRgb(0, 0, 0)
@@ -45,7 +46,7 @@ function navText(label: string): string {
 
 export interface CommonPresetHooks {
 	/** Extra presets for the "Navigation & banks" group (created by the caller in `presets`) */
-	navigationExtras?: (bank: number) => string[]
+	navigationExtras?: (bank: string) => string[]
 }
 
 /**
@@ -161,7 +162,7 @@ export function commonPresets(self: MadMapperHost, presets: Presets, hooks: Comm
 	// ---------------------------------------------------------------------------
 	// Cue grid of the first bank
 
-	const bank = s.banks[0] ?? 1
+	const bank = s.banks[0] ?? 'Bank-1'
 	const columns = Math.min(s.columns, MAX_GRID)
 	const rows = Math.min(s.rows, MAX_GRID)
 	const cueAt = (column: number, row: number): CueInfo | undefined =>
@@ -326,12 +327,12 @@ export function commonPresets(self: MadMapperHost, presets: Presets, hooks: Comm
 	}
 	nav.push(...(hooks.navigationExtras?.(bank) ?? []))
 	for (const b of s.banks) {
-		const id = `bank_${b}`
+		const id = `bank_${bankKey(b)}`
 		nav.push(id)
 		presets[id] = {
 			type: 'simple',
-			name: `Select Bank-${b}`,
-			style: style(`BANK\\n${b}`),
+			name: `Select ${b}`,
+			style: style(`BANK\\n${b.replace(/^Bank-(\d+)$/, '$1')}`),
 			steps: [{ down: [{ actionId: 'bank_select', options: { bank: b } }], up: [] }],
 			feedbacks: [
 				{
@@ -345,7 +346,7 @@ export function commonPresets(self: MadMapperHost, presets: Presets, hooks: Comm
 
 	sections.push({
 		id: 'cue_grid',
-		name: `Cue grid (Bank-${bank})`,
+		name: `Cue grid (${bank})`,
 		description: 'Cues by position and the scene of each column, the current column, columns, navigation and banks',
 		definitions: [
 			...gridGroups,
@@ -377,11 +378,11 @@ export function commonPresets(self: MadMapperHost, presets: Presets, hooks: Comm
 		.filter((b) => (s.cues[b] ?? []).length > 0)
 		.map((b) => {
 			const ids = (s.cues[b] ?? []).slice(0, MAX_LIST * 2).map((cue, i) => {
-				const id = `cue_b${b}_${i}`
+				const id = `cue_b${bankKey(b)}_${i}`
 				const where = cue.column && cue.row ? ` (column ${cue.column}, row ${cue.row})` : ''
 				presets[id] = {
 					type: 'simple',
-					name: `Bank-${b}: ${cue.name}${where}`,
+					name: `${b}: ${cue.name}${where}`,
 					style: style(cue.name, cue.color || GREY, '14'),
 					steps: [
 						{
@@ -417,9 +418,9 @@ export function commonPresets(self: MadMapperHost, presets: Presets, hooks: Comm
 				return id
 			})
 			return {
-				id: `cues_bank_${b}`,
+				id: `cues_bank_${bankKey(b)}`,
 				type: 'simple' as const,
-				name: `Bank-${b}`,
+				name: b,
 				presets: ids,
 			}
 		})
