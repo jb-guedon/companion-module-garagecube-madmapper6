@@ -7,6 +7,7 @@ import {
 	LASER_OUTPUT_PROPS,
 	MASTER_SWITCHES,
 	VIDEO_OUTPUT_PROPS,
+	bankName,
 	cleanName,
 	cleanPath,
 	cueTarget,
@@ -29,14 +30,14 @@ export const WARNING_STYLE = {
 }
 
 type CueOptions = {
-	bank: number
+	bank: string
 	method: 'cell' | 'name'
 	column: string
 	row: number
 	name: string
 }
 type SceneOptions = {
-	bank: number
+	bank: string
 	method: 'cell' | 'name'
 	column: string
 	name: string
@@ -64,12 +65,12 @@ export type CommonFeedbacksSchema = {
 			laserProp: string
 		}
 	}
-	bank_selected: { type: 'boolean'; options: { bank: number } }
+	bank_selected: { type: 'boolean'; options: { bank: string } }
 	cue_playing: { type: 'boolean'; options: CueOptions }
 	scene_playing: { type: 'boolean'; options: SceneOptions }
 	column_playing: {
 		type: 'boolean'
-		options: { bank: number; column: number }
+		options: { bank: string; column: number }
 	}
 	param_compare: {
 		type: 'boolean'
@@ -273,7 +274,7 @@ export function commonFeedbacks(self: MadMapperHost): CompanionFeedbackDefinitio
 			name: 'Cues: bank is active',
 			defaultStyle: ACTIVE_STYLE,
 			options: [o.bank],
-			callback: (fb) => self.getValue(DIALECT.activeBankPath) === `Bank-${toInt(fb.options.bank, 1, 1)}`,
+			callback: (fb) => self.getValue(DIALECT.activeBankPath) === bankName(fb.options.bank),
 		},
 
 		cue_playing: {
@@ -311,7 +312,7 @@ export function commonFeedbacks(self: MadMapperHost): CompanionFeedbackDefinitio
 					asInteger: true,
 				},
 			],
-			callback: (fb) => self.columnIsPlaying(toInt(fb.options.bank, 1, 1), toInt(fb.options.column, 1, 1)),
+			callback: (fb) => self.columnIsPlaying(bankName(fb.options.bank), toInt(fb.options.column, 1, 1)),
 		},
 
 		param_compare: {

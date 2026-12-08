@@ -15,8 +15,10 @@ export interface Dialect {
 	appMediaRoot: string
 	/** Address holding the active bank name ("Bank-1"), with the bank list in its RANGE VALS */
 	activeBankPath: string
-	/** Root of a bank: "/cues/Bank-N" (5) or "/timelines/Bank-N" (6) */
-	bankPath(bank: unknown): string
+	/** Root of a bank, by name: "/cues/Bank-1" (5), "/timelines/Bank-1" (6.1) or "/show/Bank-1" (6.2) */
+	bankPath(bank: string): string
+	/** Where a bank's start_next, start_previous and start_by_number live: "columns" (5, 6.1) or "tasks" (6.2) */
+	columnsPath(bank: string): string
 	mediaTypes: Choice[]
 	/** Outputs that can save a snapshot / ILDA frame */
 	snapshotKinds: Choice[]
@@ -30,7 +32,7 @@ export interface Dialect {
 	cuePath(t: CueTarget): string
 	/** Cue grid navigation commands (next / previous cue, column…) */
 	navigation: Choice[]
-	navigationPath(bank: unknown, command: string): string
+	navigationPath(bank: string, command: string): string
 	/**
 	 * True when MadMapper reports which cues are playing (6).
 	 * MadMapper 5 does not: the "playing" feedbacks then follow the last cue started from Companion.

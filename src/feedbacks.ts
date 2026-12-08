@@ -1,26 +1,26 @@
 import type { CompanionFeedbackDefinitions } from '@companion-module/base'
 import type ModuleInstance from './main.js'
-import { commonOptions } from './common/actions.js'
+import { conductorBankOption } from './actions.js'
 import { ACTIVE_STYLE, commonFeedbacks, type CommonFeedbacksSchema } from './common/feedbacks.js'
 import { filterDefinitions } from './common/edition.js'
+import { bankName } from './common/util.js'
 import { conductorPath } from './dialect.js'
 import { LIGHT } from './light.js'
 
 type MadMapper6FeedbacksSchema = {
-	conductor_playing: { type: 'boolean'; options: { bank: number; state: 'playing' | 'paused' | 'stopped' } }
+	conductor_playing: { type: 'boolean'; options: { bank: string; state: 'playing' | 'paused' | 'stopped' } }
 }
 
 export type FeedbacksSchema = CommonFeedbacksSchema & MadMapper6FeedbacksSchema
 
 export function UpdateFeedbacks(self: ModuleInstance): void {
-	const o = commonOptions(self)
 	const specific: CompanionFeedbackDefinitions<MadMapper6FeedbacksSchema> = {
 		conductor_playing: {
 			type: 'boolean',
 			name: 'Conductor: transport state',
 			defaultStyle: ACTIVE_STYLE,
 			options: [
-				o.bank,
+				conductorBankOption(self),
 				{
 					id: 'state',
 					type: 'dropdown',
@@ -34,7 +34,7 @@ export function UpdateFeedbacks(self: ModuleInstance): void {
 				},
 			],
 			callback: (feedback) => {
-				const base = conductorPath(feedback.options.bank)
+				const base = conductorPath(bankName(feedback.options.bank))
 				const playing = self.getBool(`${base}/play`)
 				const paused = self.getBool(`${base}/pause`)
 				switch (feedback.options.state) {

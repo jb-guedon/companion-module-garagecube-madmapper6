@@ -31,10 +31,10 @@ export interface MadMapperHost {
 	refreshFromOscQuery(): Promise<void>
 
 	/** A cue or scene was started from Companion */
-	noteCueStarted(target: CueTarget | { bank: number; column: number }): void
+	noteCueStarted(target: CueTarget | { bank: string; column: number }): void
 	/** Is this cue / scene playing (6), or the last one started from Companion (5)? */
 	cueIsPlaying(target: CueTarget): boolean
-	columnIsPlaying(bank: number, column: number): boolean
+	columnIsPlaying(bank: string, column: number): boolean
 	/** Name (or position) of the last cue started in a bank */
-	lastCueOf(bank: number): string
+	lastCueOf(bank: string): string
 }
