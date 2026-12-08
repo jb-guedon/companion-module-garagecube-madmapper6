@@ -7,6 +7,7 @@
  *   /media/<media>/select|assign|…         media (singular: /media)
  *   /modules/<module>/active|select        modules
  *   /surfaces/<surface>/…                  visible, opacity, blend_mode, color, FX — same as MadMapper 5
+ *   /surfaces/<folder>/<surface>/…         surfaces inside a folder; the folder has visible, opacity and color
  *   /fixtures/<group>/…/<fixture>/…        DMX fixtures and groups — same as MadMapper 5
  *   /outputs/Video-Output-N, Laser-Output-N, Video-Buffer-N, Laser-Buffer-N, DMX-Output-N
  *   /timelines/active_bank, /timelines/Bank-N/…   conductor, cue grid (by_cell, by_name, columns), setup

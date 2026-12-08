@@ -440,11 +440,12 @@ export function commonPresets(self: MadMapperHost, presets: Presets, hooks: Comm
 	const surfaces: string[] = []
 	for (const [i, surface] of s.surfaces.slice(0, MAX_LIST).entries()) {
 		const id = `surface_${i}`
+		const label = s.surfaceLabels[surface] ?? surface
 		surfaces.push(id)
 		presets[id] = {
 			type: 'simple',
-			name: `Show / hide ${surface}`,
-			style: style(surface, BLACK, '14'),
+			name: `Show / hide ${label}`,
+			style: style(label, BLACK, '14'),
 			steps: [
 				{
 					down: [

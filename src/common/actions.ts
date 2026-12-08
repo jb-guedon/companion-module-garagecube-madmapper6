@@ -237,7 +237,7 @@ export function commonOptions(self: MadMapperHost) {
 			type: 'dropdown',
 			label: 'Surface',
 			default: s.surfaces[0] ?? '',
-			choices: nameChoices(s.surfaces),
+			choices: nameChoices(s.surfaces, s.surfaceLabels),
 			allowCustom: true,
 		},
 		fixture: {

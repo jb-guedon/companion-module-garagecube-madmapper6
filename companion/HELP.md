@@ -27,7 +27,7 @@ Actions marked ★ exist only in this module; all the others behave the same way
 | Media | Select (by name, index, next / previous), next / previous of a type, select / assign / assign to all surfaces / restart, add / remove a file |
 | Movies and image sequences | Play, play backward, pause, play / pause toggle, restart, previous / next frame, looping mode, play speed, jump to a position (%), audio on / off and level |
 | Modules | Select, activate / deactivate |
-| Surfaces | Show / hide, opacity, colour, blend mode, FX on / off, select |
+| Surfaces | Show / hide, opacity, colour, blend mode, FX on / off, select. A folder of surfaces is listed as well as each surface inside it, as `folder / surface` |
 | Fixtures | Luminosity, on / off, colour, select — for a single DMX fixture or a whole group |
 | Outputs | Video output settings (enable, test pattern, NDI, Syphon / Spout, loopback, desktop window), save a snapshot; laser output settings ★, DMX outputs and buffers ★, ILDA frames |
 | Cues | Select bank, play a cue (grid position, current column, or name), play a scene, start a column (number, next, previous), navigate (next / previous row or column), fade time / position / loop points of a cell ★ |

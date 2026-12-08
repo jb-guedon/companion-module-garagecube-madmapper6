@@ -76,8 +76,9 @@ export function commonVariableDefinitions(self: MadMapperHost): CompanionVariabl
 	}
 	for (const [id, name] of ids('module', s.modules)) defs[`${id}_active`] = { name: `Module ${name}: active` }
 	for (const [id, name] of ids('surface', s.surfaces)) {
-		defs[`${id}_visible`] = { name: `Surface ${name}: visible` }
-		defs[`${id}_opacity`] = { name: `Surface ${name}: opacity (%)` }
+		const label = s.surfaceLabels[name] ?? name
+		defs[`${id}_visible`] = { name: `Surface ${label}: visible` }
+		defs[`${id}_opacity`] = { name: `Surface ${label}: opacity (%)` }
 	}
 	const labels = new Map(s.fixtures.map((f) => [f.path, f.label]))
 	for (const [id, path] of ids(
